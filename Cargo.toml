@@ -9,7 +9,6 @@ description = "Post-Quantum Cryptography audit CLI for networks, hosts, codebase
 anyhow = "1"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
-comfy-table = "7"
 goblin = "0.9"
 ignore = "0.4"
 owo-colors = "4"

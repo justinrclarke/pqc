@@ -32,14 +32,7 @@ async fn run() -> Result<ExitCode> {
                 return Ok(ExitCode::SUCCESS);
             }
             if let Some(p) = get_playbook(&rule_id) {
-                println!("Rule: {}\nTitle: {}\n\nRisk:\n  {}\n\nSummary:\n  {}\n\nRemediation Steps:", p.rule_id, p.title, p.risk, p.summary);
-                for step in p.steps {
-                    println!("  {}", step);
-                }
-                println!("\nReferences:");
-                for r in p.references {
-                    println!("  - {}", r);
-                }
+                print!("{}", report::terminal::render_playbook(p));
                 Ok(ExitCode::SUCCESS)
             } else {
                 eprintln!(
@@ -82,7 +75,11 @@ async fn run() -> Result<ExitCode> {
             let rendered = report::render(&scan_report, cli.format)?;
 
             if let Some(out_path) = cli.output {
-                fs::write(&out_path, rendered)?;
+                let to_write = match cli.format {
+                    pqc::cli::OutputFormat::Terminal => report::terminal::strip_ansi(&rendered),
+                    _ => rendered,
+                };
+                fs::write(&out_path, to_write)?;
                 eprintln!("Report written to {}", out_path.display());
             } else {
                 println!("{}", rendered);

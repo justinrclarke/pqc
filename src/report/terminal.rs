@@ -1,74 +1,381 @@
-use comfy_table::{presets::UTF8_FULL_CONDENSED, Cell, Color, ContentArrangement, Table};
 use owo_colors::OwoColorize;
 
 use crate::model::{Finding, QuantumStatus, ScanReport, Severity};
-use crate::remediation::get_playbook;
+use crate::remediation::{get_playbook, Playbook};
+
+const DEFAULT_WRAP_WIDTH: usize = 84;
+const BAR_WIDTH: usize = 20;
 
 pub fn render(report: &ScanReport) -> String {
     let mut out = String::new();
     let s = &report.summary;
+    let width = target_width();
 
+    // Header
+    out.push('\n');
     out.push_str(&format!(
-        "\n{}\n",
-        "=== PQC Post-Quantum Cryptography Audit Report ===".bold()
+        "  {}  {}\n",
+        "pqc".cyan().bold(),
+        "Post-Quantum Cryptography Audit".bold()
+    ));
+    out.push_str(&format!("  {}\n", "─".repeat(width.saturating_sub(2)).dimmed()));
+
+    // Readiness bar & summary
+    out.push_str(&format!(
+        "  {:<11} {}  {}\n",
+        "Readiness".dimmed(),
+        readiness_bar(s.pqc_readiness_score),
+        score_text(s.pqc_readiness_score)
     ));
     out.push_str(&format!(
-        "Readiness Score: {}/100  |  Total: {}  |  Critical: {}  High: {}  Medium: {}  Info: {}\n",
-        score_badge(s.pqc_readiness_score),
-        s.total_findings,
-        s.critical.red().bold(),
-        s.high.yellow().bold(),
-        s.medium.cyan(),
-        s.info.green(),
+        "  {:<11} {} passed {} {} vulnerable {} {} weak\n",
+        "Findings".dimmed(),
+        s.quantum_safe_or_hybrid.green().bold(),
+        "·".dimmed(),
+        if s.quantum_vulnerable > 0 {
+            format!("{}", s.quantum_vulnerable.red().bold())
+        } else {
+            format!("{}", s.quantum_vulnerable.dimmed())
+        },
+        "·".dimmed(),
+        if s.weak_symmetric > 0 {
+            format!("{}", s.weak_symmetric.yellow().bold())
+        } else {
+            format!("{}", s.weak_symmetric.dimmed())
+        },
     ));
     out.push_str(&format!(
-        "Quantum-Safe/Hybrid: {}  |  Quantum-Vulnerable: {}  |  Weak Symmetric/Hash: {}\n\n",
-        s.quantum_safe_or_hybrid.green(),
-        s.quantum_vulnerable.red(),
-        s.weak_symmetric.yellow()
+        "  {:<11} {} critical {} {} high {} {} medium {} {} info\n",
+        "Severity".dimmed(),
+        severity_count(s.critical, Severity::Critical),
+        "·".dimmed(),
+        severity_count(s.high, Severity::High),
+        "·".dimmed(),
+        severity_count(s.medium, Severity::Medium),
+        "·".dimmed(),
+        severity_count(s.info, Severity::Info),
     ));
 
     if report.findings.is_empty() {
-        out.push_str("No findings reported.\n");
+        out.push_str(&format!("\n  {}\n", "No findings reported.".dimmed()));
         return out;
     }
 
-    let mut table = Table::new();
-    table
-        .load_preset(UTF8_FULL_CONDENSED)
-        .set_content_arrangement(ContentArrangement::Dynamic)
-        .set_header(vec!["Severity", "Status", "Rule", "Target", "Algorithm", "Finding"]);
+    let actionable: Vec<&Finding> = report.findings.iter().filter(|f| is_actionable(f)).collect();
+    let passed: Vec<&Finding> = report.findings.iter().filter(|f| !is_actionable(f)).collect();
 
-    for f in &report.findings {
-        let sev_cell = match f.severity {
-            Severity::Critical => Cell::new("CRITICAL").fg(Color::Red),
-            Severity::High => Cell::new("HIGH").fg(Color::Yellow),
-            Severity::Medium => Cell::new("MEDIUM").fg(Color::Cyan),
-            Severity::Info => Cell::new("INFO").fg(Color::Green),
-        };
-        let status_cell = match f.quantum_status {
-            QuantumStatus::QuantumSafe => Cell::new("QUANTUM-SAFE").fg(Color::Green),
-            QuantumStatus::HybridTransition => Cell::new("HYBRID-PQC").fg(Color::Green),
-            QuantumStatus::QuantumVulnerable => Cell::new("VULNERABLE").fg(Color::Red),
-            QuantumStatus::WeakSymmetric => Cell::new("WEAK").fg(Color::Yellow),
-        };
-        table.add_row(vec![
-            sev_cell,
-            status_cell,
-            Cell::new(&f.rule_id),
-            Cell::new(location_text(f)),
-            Cell::new(&f.algorithm),
-            Cell::new(&f.title),
-        ]);
+    let mut next_steps: Vec<(String, usize, String)> = Vec::new();
+
+    // Action Needed section
+    if !actionable.is_empty() {
+        out.push_str(&format!(
+            "\n  {} {}\n",
+            "ACTION NEEDED".red().bold(),
+            format!("({})", actionable.len()).dimmed()
+        ));
+
+        for (rule_id, findings) in group_by_rule(&actionable) {
+            let playbook = get_playbook(rule_id);
+            let title = playbook
+                .map(|p| p.title)
+                .unwrap_or_else(|| findings[0].title.as_str());
+            let max_sev = findings
+                .iter()
+                .map(|f| f.severity)
+                .max()
+                .unwrap_or(Severity::Info);
+
+            out.push('\n');
+            out.push_str(&format!(
+                "  {}  {}  {}\n",
+                severity_badge(max_sev),
+                rule_id.bold(),
+                title.bold()
+            ));
+
+            let bar = "│".dimmed().to_string();
+            let card_text_width = width.saturating_sub(10).max(48);
+
+            // Affected items (aligned columns)
+            out.push_str(&format!("  {}\n", bar));
+            out.push_str(&format!("  {}  {}\n", bar, "Affected".bold()));
+
+            let loc_col = findings
+                .iter()
+                .map(|f| shorten_home(&location_text(f)).len())
+                .max()
+                .unwrap_or(16)
+                .min(44);
+
+            for f in &findings {
+                let loc = shorten_home(&location_text(f));
+                let icon = match f.quantum_status {
+                    QuantumStatus::WeakSymmetric => "!".yellow().bold().to_string(),
+                    _ => "✗".red().bold().to_string(),
+                };
+                out.push_str(&format!(
+                    "  {}    {}  {:<width$}  {}\n",
+                    bar,
+                    icon,
+                    loc,
+                    f.algorithm.dimmed(),
+                    width = loc_col
+                ));
+            }
+
+            // Why & How to fix
+            match playbook {
+                Some(p) => {
+                    out.push_str(&format!("  {}\n", bar));
+                    out.push_str(&format!("  {}  {}\n", bar, "Why".bold()));
+                    for line in wrap_text(p.risk, card_text_width) {
+                        out.push_str(&format!("  {}    {}\n", bar, line));
+                    }
+
+                    out.push_str(&format!("  {}\n", bar));
+                    out.push_str(&format!("  {}  {}\n", bar, "How to fix".bold()));
+                    for step in p.steps {
+                        render_step(&mut out, &bar, step, card_text_width);
+                    }
+
+                    out.push_str(&format!("  {}\n", bar));
+                    out.push_str(&format!(
+                        "  {} {}\n",
+                        "└─".dimmed(),
+                        format!("Full playbook: pqc explain {}", rule_id).dimmed()
+                    ));
+
+                    next_steps.push((
+                        rule_id.to_string(),
+                        findings.len(),
+                        p.summary.to_string(),
+                    ));
+                }
+                None => {
+                    let summary = findings[0].remediation_summary.clone();
+                    out.push_str(&format!("  {}\n", bar));
+                    out.push_str(&format!("  {}  {}\n", bar, "How to fix".bold()));
+                    for line in wrap_text(&summary, card_text_width) {
+                        out.push_str(&format!("  {}    {}\n", bar, line));
+                    }
+                    out.push_str(&format!("  {}\n", "└─".dimmed()));
+                    next_steps.push((rule_id.to_string(), findings.len(), summary));
+                }
+            }
+        }
     }
 
-    out.push_str(&table.to_string());
-    out.push('\n');
-    out.push_str(&render_guidance(report));
+    // Passed section (compact, calm)
+    if !passed.is_empty() {
+        out.push_str(&format!(
+            "\n  {} {}\n\n",
+            "PASSED".green().bold(),
+            format!("({})", passed.len()).dimmed()
+        ));
+
+        let loc_col = passed
+            .iter()
+            .map(|f| shorten_home(&location_text(f)).len())
+            .max()
+            .unwrap_or(12)
+            .min(32);
+        let alg_col = passed
+            .iter()
+            .map(|f| f.algorithm.len())
+            .max()
+            .unwrap_or(12)
+            .min(26);
+
+        for f in &passed {
+            let loc = shorten_home(&location_text(f));
+            out.push_str(&format!(
+                "    {}  {:<loc_w$}  {:<alg_w$}  {}\n",
+                "✓".green().bold(),
+                loc.bold(),
+                f.algorithm.cyan(),
+                f.title.dimmed(),
+                loc_w = loc_col,
+                alg_w = alg_col
+            ));
+        }
+    }
+
+    // Next steps summary
+    out.push_str(&format!("\n  {}\n", "─".repeat(width.saturating_sub(2)).dimmed()));
+    if next_steps.is_empty() {
+        out.push_str(&format!(
+            "  {}  All checked components are quantum-safe or hybrid PQC.\n",
+            "Next steps".green().bold()
+        ));
+    } else {
+        out.push_str(&format!("  {}\n", "Next steps".bold()));
+        let wrap_w = width.saturating_sub(8).max(48);
+        for (i, (rule_id, count, summary)) in next_steps.iter().enumerate() {
+            let count_label = if *count == 1 {
+                "1 item".to_string()
+            } else {
+                format!("{} items", count)
+            };
+            let prefix = format!(
+                "  {}. {} ({}): ",
+                i + 1,
+                rule_id.bold(),
+                count_label.dimmed()
+            );
+            let first_w = wrap_w
+                .saturating_sub(rule_id.len() + count_label.len() + 8)
+                .max(32);
+            let wrapped = wrap_text_first_rest(summary, first_w, wrap_w);
+            if let Some((first, rest)) = wrapped.split_first() {
+                out.push_str(&format!("{}{}\n", prefix, first));
+                for line in rest {
+                    out.push_str(&format!("     {}\n", line));
+                }
+            }
+        }
+    }
+
     out
 }
 
-/// Findings that need the user to change something.
+pub fn render_playbook(p: &Playbook) -> String {
+    let mut out = String::new();
+    let width = target_width();
+    let text_w = width.saturating_sub(6).max(48);
+
+    out.push('\n');
+    out.push_str(&format!("  {}  {}\n", p.rule_id.cyan().bold(), p.title.bold()));
+    out.push_str(&format!("  {}\n", "─".repeat(width.saturating_sub(2)).dimmed()));
+
+    out.push_str(&format!("\n  {}\n", "Why it matters".bold()));
+    for line in wrap_text(p.risk, text_w) {
+        out.push_str(&format!("    {}\n", line));
+    }
+
+    out.push_str(&format!("\n  {}\n", "Summary".bold()));
+    for line in wrap_text(p.summary, text_w) {
+        out.push_str(&format!("    {}\n", line));
+    }
+
+    out.push_str(&format!("\n  {}\n", "How to fix".bold()));
+    for step in p.steps {
+        render_step(&mut out, "", step, text_w);
+    }
+
+    out.push_str(&format!("\n  {}\n", "References".bold()));
+    for r in p.references {
+        out.push_str(&format!("    {} {}\n", "•".dimmed(), r.cyan()));
+    }
+    out.push('\n');
+    out
+}
+
+/// Remove ANSI escape codes (used when writing terminal reports to a file via `-o`).
+pub fn strip_ansi(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' && chars.peek() == Some(&'[') {
+            chars.next();
+            for ch in chars.by_ref() {
+                if ('@'..='~').contains(&ch) {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn render_step(out: &mut String, bar: &str, step: &str, width: usize) {
+    let gutter = if bar.is_empty() {
+        "    ".to_string()
+    } else {
+        format!("  {}    ", bar)
+    };
+
+    for (line_idx, raw_line) in step.lines().enumerate() {
+        if line_idx > 0 && raw_line.starts_with("   ") {
+            // Indented config/command line: preserve verbatim and highlight
+            out.push_str(&format!("{}   {}\n", gutter, raw_line.trim().cyan()));
+            continue;
+        }
+
+        // Preserve leading number like "1. " with hanging indent
+        if line_idx == 0 {
+            if let Some((num, rest)) = split_numbered_prefix(raw_line) {
+                let wrap_w = width.saturating_sub(num.len() + 1).max(36);
+                let wrapped = wrap_text(rest, wrap_w);
+                for (w_idx, w_line) in wrapped.iter().enumerate() {
+                    if w_idx == 0 {
+                        out.push_str(&format!("{}{} {}\n", gutter, num.dimmed(), w_line));
+                    } else {
+                        out.push_str(&format!("{}{}{}\n", gutter, " ".repeat(num.len() + 1), w_line));
+                    }
+                }
+                continue;
+            }
+        }
+
+        for w_line in wrap_text(raw_line.trim(), width) {
+            out.push_str(&format!("{}{}\n", gutter, w_line));
+        }
+    }
+}
+
+fn split_numbered_prefix(s: &str) -> Option<(&str, &str)> {
+    let dot_idx = s.find(". ")?;
+    let prefix = &s[..=dot_idx];
+    if prefix[..dot_idx].chars().all(|c| c.is_ascii_digit()) && !prefix[..dot_idx].is_empty() {
+        Some((prefix, &s[dot_idx + 2..]))
+    } else {
+        None
+    }
+}
+
+fn wrap_text(text: &str, max_width: usize) -> Vec<String> {
+    wrap_text_first_rest(text, max_width, max_width)
+}
+
+fn wrap_text_first_rest(text: &str, first_width: usize, rest_width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut current = String::new();
+
+    for word in text.split_whitespace() {
+        let limit = if lines.is_empty() {
+            first_width
+        } else {
+            rest_width
+        };
+        if current.is_empty() {
+            current.push_str(word);
+        } else if current.len() + 1 + word.len() <= limit {
+            current.push(' ');
+            current.push_str(word);
+        } else {
+            lines.push(current);
+            current = word.to_string();
+        }
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
+}
+
+fn target_width() -> usize {
+    std::env::var("COLUMNS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .map(|w| w.clamp(68, 96))
+        .unwrap_or(DEFAULT_WRAP_WIDTH)
+}
+
 fn is_actionable(f: &Finding) -> bool {
     matches!(
         f.quantum_status,
@@ -76,10 +383,9 @@ fn is_actionable(f: &Finding) -> bool {
     )
 }
 
-/// Group findings by rule ID, preserving the (severity-sorted) order of first appearance.
-fn group_by_rule(findings: &[Finding]) -> Vec<(&str, Vec<&Finding>)> {
-    let mut groups: Vec<(&str, Vec<&Finding>)> = Vec::new();
-    for f in findings {
+fn group_by_rule<'a>(findings: &[&'a Finding]) -> Vec<(&'a str, Vec<&'a Finding>)> {
+    let mut groups: Vec<(&'a str, Vec<&'a Finding>)> = Vec::new();
+    for &f in findings {
         if let Some(pos) = groups.iter().position(|(id, _)| *id == f.rule_id.as_str()) {
             groups[pos].1.push(f);
         } else {
@@ -89,110 +395,6 @@ fn group_by_rule(findings: &[Finding]) -> Vec<(&str, Vec<&Finding>)> {
     groups
 }
 
-fn render_guidance(report: &ScanReport) -> String {
-    let mut out = String::new();
-    out.push_str(&format!(
-        "\n{}\n",
-        "=== Findings and how to fix them ===".bold()
-    ));
-
-    // (rule_id, number of actionable items, one-line fix) for the next-steps list
-    let mut next_steps: Vec<(String, usize, String)> = Vec::new();
-
-    for (rule_id, findings) in group_by_rule(&report.findings) {
-        let actionable: Vec<&Finding> = findings
-            .iter()
-            .copied()
-            .filter(|f| is_actionable(f))
-            .collect();
-        let playbook = get_playbook(rule_id);
-        let title = playbook
-            .map(|p| p.title.to_string())
-            .unwrap_or_else(|| findings[0].title.clone());
-        let heading_sev = findings
-            .iter()
-            .map(|f| f.severity)
-            .max()
-            .unwrap_or(Severity::Info);
-
-        let status = if actionable.is_empty() {
-            "OK".green().bold().to_string()
-        } else {
-            "ACTION NEEDED".red().bold().to_string()
-        };
-        out.push_str(&format!(
-            "\n{} {}  {}\n  Status: {}\n",
-            severity_tag(heading_sev),
-            rule_id.bold(),
-            title.bold(),
-            status
-        ));
-
-        for f in &findings {
-            out.push_str(&format!(
-                "  - {} {} ({})\n",
-                status_label(f),
-                location_text(f),
-                f.algorithm
-            ));
-            if is_actionable(f) {
-                out.push_str(&format!("      Evidence: {}\n", f.evidence));
-            }
-        }
-
-        if actionable.is_empty() {
-            out.push_str("  No action needed.\n");
-            continue;
-        }
-
-        match playbook {
-            Some(p) => {
-                out.push_str(&format!("  Why it matters: {}\n", p.risk));
-                out.push_str("  How to fix:\n");
-                for step in p.steps {
-                    for line in step.lines() {
-                        out.push_str(&format!("      {}\n", line));
-                    }
-                }
-                out.push_str(&format!(
-                    "  Full playbook and references: pqc explain {}\n",
-                    rule_id
-                ));
-                next_steps.push((
-                    rule_id.to_string(),
-                    actionable.len(),
-                    p.summary.to_string(),
-                ));
-            }
-            None => {
-                let summary = actionable[0].remediation_summary.clone();
-                out.push_str(&format!("  How to fix: {}\n", summary));
-                next_steps.push((rule_id.to_string(), actionable.len(), summary));
-            }
-        }
-    }
-
-    out.push_str(&format!("\n{}\n", "=== Next steps ===".bold()));
-    if next_steps.is_empty() {
-        out.push_str(
-            "Nothing needs action right now. Keep OpenSSH and OpenSSL updated and re-run this scan after upgrades.\n",
-        );
-    } else {
-        for (i, (rule_id, count, summary)) in next_steps.iter().enumerate() {
-            out.push_str(&format!(
-                "{}. {} ({} item{}): {}\n",
-                i + 1,
-                rule_id.bold(),
-                count,
-                if *count == 1 { "" } else { "s" },
-                summary
-            ));
-        }
-    }
-
-    out
-}
-
 fn location_text(f: &Finding) -> String {
     match f.location.line {
         Some(line) => format!("{}:{}", f.location.target, line),
@@ -200,31 +402,62 @@ fn location_text(f: &Finding) -> String {
     }
 }
 
-fn status_label(f: &Finding) -> String {
-    match f.quantum_status {
-        QuantumStatus::QuantumSafe => "OK".green().to_string(),
-        QuantumStatus::HybridTransition => "OK (hybrid PQC)".green().to_string(),
-        QuantumStatus::QuantumVulnerable => "VULNERABLE".red().bold().to_string(),
-        QuantumStatus::WeakSymmetric => "WEAK".yellow().bold().to_string(),
+fn shorten_home(path: &str) -> String {
+    if let Ok(home) = std::env::var("HOME") {
+        if !home.is_empty() {
+            if let Some(rest) = path.strip_prefix(&home) {
+                if rest.is_empty() || rest.starts_with('/') {
+                    return format!("~{}", rest);
+                }
+            }
+        }
     }
+    path.to_string()
 }
 
-fn severity_tag(sev: Severity) -> String {
-    let tag = format!("[{}]", sev);
-    match sev {
-        Severity::Critical => tag.red().bold().to_string(),
-        Severity::High => tag.yellow().bold().to_string(),
-        Severity::Medium => tag.cyan().to_string(),
-        Severity::Info => tag.green().to_string(),
-    }
+fn readiness_bar(score: u8) -> String {
+    let filled = ((score as usize) * BAR_WIDTH + 50) / 100;
+    let empty = BAR_WIDTH.saturating_sub(filled);
+    let filled_str = "█".repeat(filled);
+    let empty_str = "░".repeat(empty);
+    let colored_filled = if score >= 80 {
+        format!("{}", filled_str.green())
+    } else if score >= 50 {
+        format!("{}", filled_str.yellow())
+    } else {
+        format!("{}", filled_str.red())
+    };
+    format!("{}{}", colored_filled, empty_str.dimmed())
 }
 
-fn score_badge(score: u8) -> String {
-    if score >= 80 {
+fn score_text(score: u8) -> String {
+    let num = if score >= 80 {
         format!("{}", score.green().bold())
     } else if score >= 50 {
         format!("{}", score.yellow().bold())
     } else {
         format!("{}", score.red().bold())
+    };
+    format!("{} {}", num, "/ 100".dimmed())
+}
+
+fn severity_count(count: usize, sev: Severity) -> String {
+    if count == 0 {
+        return format!("{}", count.dimmed());
+    }
+    match sev {
+        Severity::Critical => format!("{}", count.red().bold()),
+        Severity::High => format!("{}", count.yellow().bold()),
+        Severity::Medium => format!("{}", count.cyan().bold()),
+        Severity::Info => format!("{}", count.green().bold()),
+    }
+}
+
+fn severity_badge(sev: Severity) -> String {
+    match sev {
+        Severity::Critical => format!("{}", " CRITICAL ".on_red().white().bold()),
+        Severity::High => format!("{}", " HIGH ".on_yellow().black().bold()),
+        Severity::Medium => format!("{}", " MEDIUM ".on_cyan().black().bold()),
+        Severity::Info => format!("{}", " INFO ".on_green().black().bold()),
     }
 }

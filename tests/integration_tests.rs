@@ -173,8 +173,8 @@ fn test_terminal_report_includes_fix_steps_for_vulnerable_findings() {
     host::scan_ssh_keys_dir(dir.path(), &mut findings);
     let report_data = ScanReport::from_findings(findings);
 
-    let text = report::render(&report_data, OutputFormat::Terminal).unwrap();
-    assert!(text.contains("How to fix:"));
+    let text = report::terminal::strip_ansi(&report::render(&report_data, OutputFormat::Terminal).unwrap());
+    assert!(text.contains("How to fix"));
     assert!(text.contains("ssh-keygen"));
     assert!(text.contains("Next steps"));
     assert!(text.contains("pqc explain PQC-HOST-002"));
