@@ -179,3 +179,22 @@ fn test_terminal_report_includes_fix_steps_for_vulnerable_findings() {
     assert!(text.contains("Next steps"));
     assert!(text.contains("pqc explain PQC-HOST-002"));
 }
+
+#[test]
+fn test_ai_prompt_format_includes_guardrails_and_verification() {
+    let dir = tempdir().unwrap();
+    fs::write(
+        dir.path().join("id_ed25519.pub"),
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI test@example\n",
+    )
+    .unwrap();
+    let mut findings = Vec::new();
+    host::scan_ssh_keys_dir(dir.path(), &mut findings);
+    let report_data = ScanReport::from_findings(findings);
+
+    let prompt = report::render(&report_data, OutputFormat::Prompt).unwrap();
+    assert!(prompt.contains("Global Safety Rules"));
+    assert!(prompt.contains("PQC-HOST-002"));
+    assert!(prompt.contains("Do NOT break anything"));
+    assert!(prompt.contains("Verification checklist"));
+}

@@ -32,7 +32,11 @@ async fn run() -> Result<ExitCode> {
                 return Ok(ExitCode::SUCCESS);
             }
             if let Some(p) = get_playbook(&rule_id) {
-                print!("{}", report::terminal::render_playbook(p));
+                if cli.ai_prompt || matches!(cli.format, pqc::cli::OutputFormat::Prompt) {
+                    print!("{}", report::prompt::render_playbook_prompt(p));
+                } else {
+                    print!("{}", report::terminal::render_playbook(p));
+                }
                 Ok(ExitCode::SUCCESS)
             } else {
                 eprintln!(
@@ -72,7 +76,12 @@ async fn run() -> Result<ExitCode> {
             }
 
             let scan_report = ScanReport::from_findings(findings);
-            let rendered = report::render(&scan_report, cli.format)?;
+            let mut rendered = report::render(&scan_report, cli.format)?;
+
+            if cli.ai_prompt && matches!(cli.format, pqc::cli::OutputFormat::Terminal) {
+                rendered.push_str("\n  === AI Agent Fix Prompt (copy & paste into your AI chat) ===\n\n");
+                rendered.push_str(&report::prompt::render(&scan_report));
+            }
 
             if let Some(out_path) = cli.output {
                 let to_write = match cli.format {

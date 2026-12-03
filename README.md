@@ -13,7 +13,7 @@ Each finding maps to a rule ID. Run `pqc explain <rule-id>` for the risk, concre
 
 The rules follow NIST FIPS 203 (ML-KEM), FIPS 204 (ML-DSA), FIPS 205 (SLH-DSA), and the NSA CNSA 2.0 guidance.
 
-> **Status:** early release (0.1.0). Detection is heuristic. Treat findings as leads to verify, not as a compliance certification.
+> **Status:** early release (0.2.0). Detection is heuristic. Treat findings as leads to verify, not as a compliance certification.
 
 ## Install
 
@@ -52,7 +52,8 @@ pqc [GLOBAL OPTIONS] <COMMAND>
 
 | Option | Description |
 | --- | --- |
-| `-f, --format <terminal\|json\|sarif>` | Output format. Default: `terminal`. |
+| `-f, --format <terminal\|json\|sarif\|prompt>` | Output format. Default: `terminal`. Use `prompt` for a copy-pasteable AI agent fix prompt. |
+| `--ai-prompt` | Append a copy-pasteable AI agent fix prompt to terminal output, or render a rule's AI prompt with `explain`. |
 | `-o, --output <file>` | Write the report to a file instead of stdout. |
 | `--fail-on <info\|medium\|high\|critical>` | Exit with status 1 if any finding is at or above this severity. Useful in CI. |
 | `--timeout <seconds>` | Network connect and read timeout. Default: `5`. |

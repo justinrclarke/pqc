@@ -142,7 +142,11 @@ pub fn render(report: &ScanReport) -> String {
                     out.push_str(&format!(
                         "  {} {}\n",
                         "└─".dimmed(),
-                        format!("Full playbook: pqc explain {}", rule_id).dimmed()
+                        format!(
+                            "Playbook: pqc explain {}  ·  AI prompt: pqc explain {} --ai-prompt",
+                            rule_id, rule_id
+                        )
+                        .dimmed()
                     ));
 
                     next_steps.push((
@@ -233,6 +237,12 @@ pub fn render(report: &ScanReport) -> String {
                 }
             }
         }
+        out.push_str(&format!(
+            "\n  {}\n    {}\n",
+            "Tip: re-run with --format prompt for a copy-pasteable AI agent fix prompt:"
+                .dimmed(),
+            suggested_prompt_command().cyan()
+        ));
     }
 
     out
@@ -460,4 +470,38 @@ fn severity_badge(sev: Severity) -> String {
         Severity::Medium => format!("{}", " MEDIUM ".on_cyan().black().bold()),
         Severity::Info => format!("{}", " INFO ".on_green().black().bold()),
     }
+}
+
+/// Reconstruct the user's current CLI invocation with `--format prompt` appended
+/// so they can copy and paste it directly.
+fn suggested_prompt_command() -> String {
+    let args: Vec<String> = std::env::args().collect();
+    let bin = args
+        .first()
+        .and_then(|s| std::path::Path::new(s).file_name())
+        .and_then(|s| s.to_str())
+        .unwrap_or("pqc");
+
+    let mut parts = vec![bin.to_string()];
+    let mut i = 1;
+    while i < args.len() {
+        let arg = &args[i];
+        if arg == "-f" || arg == "--format" {
+            i += 2;
+            continue;
+        }
+        if arg.starts_with("--format=") || arg == "--ai-prompt" {
+            i += 1;
+            continue;
+        }
+        if arg.contains(char::is_whitespace) {
+            parts.push(format!("\"{}\"", arg));
+        } else {
+            parts.push(arg.clone());
+        }
+        i += 1;
+    }
+    parts.push("--format".to_string());
+    parts.push("prompt".to_string());
+    parts.join(" ")
 }

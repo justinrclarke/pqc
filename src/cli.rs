@@ -15,6 +15,10 @@ pub struct Cli {
     #[arg(long, short = 'f', global = true, value_enum, default_value_t = OutputFormat::Terminal)]
     pub format: OutputFormat,
 
+    /// Include a copy-pasteable AI agent prompt with step-by-step fix instructions and safety guardrails
+    #[arg(long, global = true)]
+    pub ai_prompt: bool,
+
     /// Write report to a file instead of stdout
     #[arg(long, short = 'o', global = true)]
     pub output: Option<PathBuf>,
@@ -36,6 +40,7 @@ pub enum OutputFormat {
     Terminal,
     Json,
     Sarif,
+    Prompt,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]

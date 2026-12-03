@@ -1,4 +1,5 @@
 pub mod json;
+pub mod prompt;
 pub mod sarif;
 pub mod terminal;
 
@@ -12,5 +13,6 @@ pub fn render(report: &ScanReport, format: OutputFormat) -> Result<String> {
         OutputFormat::Terminal => Ok(terminal::render(report)),
         OutputFormat::Json => json::render(report),
         OutputFormat::Sarif => sarif::render(report),
+        OutputFormat::Prompt => Ok(prompt::render(report)),
     }
 }

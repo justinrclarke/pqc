@@ -5,6 +5,8 @@ pub struct Playbook {
     pub risk: &'static str,
     pub summary: &'static str,
     pub steps: &'static [&'static str],
+    pub agent_guardrails: &'static [&'static str],
+    pub agent_verify: &'static [&'static str],
     pub references: &'static [&'static str],
 }
 
@@ -19,6 +21,16 @@ pub static PLAYBOOKS: &[Playbook] = &[
             "2. In /etc/ssh/sshd_config, explicitly prioritize hybrid PQC KEX:\n   KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com,curve25519-sha256",
             "3. Validate and reload SSHD:\n   sudo sshd -t && sudo systemctl reload sshd",
             "4. Verify with: ssh -vv user@host 2>&1 | grep 'kex: algorithm'",
+        ],
+        agent_guardrails: &[
+            "Check `sshd -V` and `ssh -Q kex` before editing `/etc/ssh/sshd_config`—never add a KEX algorithm the installed OpenSSH does not support.",
+            "Always keep `curve25519-sha256` as a fallback so older SSH clients are not locked out.",
+            "Run `sudo sshd -t` before reloading `sshd`, and keep an active SSH session open until a new login succeeds.",
+        ],
+        agent_verify: &[
+            "`sudo sshd -t` exits 0 with no syntax errors.",
+            "A new SSH connection succeeds and `ssh -vv user@host 2>&1 | grep 'kex: algorithm'` shows `mlkem768x25519-sha256` or `sntrup761x25519-sha512@openssh.com`.",
+            "`pqc scan network ssh://host:22` reports `PQC-SSH-002` (HYBRID-PQC).",
         ],
         references: &[
             "NSA CNSA 2.0: https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation/",
@@ -35,6 +47,8 @@ pub static PLAYBOOKS: &[Playbook] = &[
             "1. Keep OpenSSH updated to prefer standardized mlkem768x25519-sha256 over sntrup761x25519.",
             "2. Plan host key rotation once standardized PQC SSH host key algorithms (ML-DSA) are ratified.",
         ],
+        agent_guardrails: &["No changes required; do not remove hybrid PQC KEX from sshd_config."],
+        agent_verify: &["`pqc scan network ssh://host:22` continues to report HYBRID-PQC."],
         references: &[
             "NIST FIPS 203 (ML-KEM): https://csrc.nist.gov/pubs/fips/203/final",
         ],
@@ -49,6 +63,16 @@ pub static PLAYBOOKS: &[Playbook] = &[
             "2. Nginx (with OpenSSL 3.5+):\n   ssl_protocols TLSv1.3;\n   ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1;",
             "3. Rust (rustls 0.23+ with aws-lc-rs): enable the `aws-lc-rs` crypto provider which negotiates X25519MLKEM768 by default.",
             "4. Cloudflare: Project Quantum Leap enables X25519MLKEM768 automatically at the edge; also enable PQC to your origin.",
+        ],
+        agent_guardrails: &[
+            "Verify the proxy's linked TLS library supports `X25519MLKEM768` (e.g., `nginx -V` / `openssl version`) before editing configs.",
+            "Keep `X25519:prime256v1` in `ssl_ecdh_curve` so non-PQC browsers and API clients continue to connect.",
+            "Always run config validation (e.g., `nginx -t`) before reloading the server.",
+        ],
+        agent_verify: &[
+            "Config test (`nginx -t` or equivalent) passes cleanly.",
+            "HTTPS requests from standard `curl` still succeed.",
+            "`pqc scan network https://host:443` reports `PQC-TLS-002` (`X25519MLKEM768`).",
         ],
         references: &[
             "Cloudflare Project Quantum Leap: https://blog.cloudflare.com/project-quantum-leap/",
@@ -65,6 +89,8 @@ pub static PLAYBOOKS: &[Playbook] = &[
             "1. Ensure all origin and internal service-mesh hops also enable X25519MLKEM768.",
             "2. Monitor your CA for ML-DSA / composite X.509 certificate issuance.",
         ],
+        agent_guardrails: &["No changes required; do not disable TLS 1.3 or X25519MLKEM768."],
+        agent_verify: &["`pqc scan network https://host:443` continues to report HYBRID-PQC."],
         references: &[
             "Cloudflare Project Quantum Leap: https://blog.cloudflare.com/project-quantum-leap/",
         ],
@@ -78,6 +104,15 @@ pub static PLAYBOOKS: &[Playbook] = &[
             "1. macOS (Homebrew): brew install openssh openssl@3",
             "2. RHEL / Fedora: dnf upgrade openssh openssl && update-crypto-policies --set DEFAULT:TEST-PQ",
             "3. Ubuntu / Debian: upgrade to latest LTS/backports providing OpenSSH >= 9.9 and OpenSSL >= 3.5.",
+        ],
+        agent_guardrails: &[
+            "Do not overwrite OS-managed system binaries in `/usr/bin` directly; use the system package manager or Homebrew.",
+            "Confirm `PATH` order if installing Homebrew OpenSSH/OpenSSL alongside macOS system binaries.",
+        ],
+        agent_verify: &[
+            "`ssh -V` reports OpenSSH >= 9.9.",
+            "`openssl version` reports OpenSSL >= 3.5.",
+            "`pqc scan host` shows both under PASSED.",
         ],
         references: &[
             "Red Hat PQC Guide: https://www.redhat.com/en/topics/security/post-quantum-cryptography",
@@ -95,6 +130,16 @@ pub static PLAYBOOKS: &[Playbook] = &[
             "4. When a PQC key type is available, generate a replacement with `ssh-keygen -t <pqc-type> -f ~/.ssh/<name>`, install it with `ssh-copy-id -i ~/.ssh/<name>.pub user@host`, then remove the old public key from the server's authorized_keys.",
             "5. Classical signature keys (Ed25519, ECDSA, RSA) are less urgent than key exchange. A quantum attacker would have to forge a live login, not decrypt recorded traffic. Plan to rotate them once PQC key types are supported.",
         ],
+        agent_guardrails: &[
+            "NEVER delete or overwrite an existing SSH private key (`~/.ssh/id_*`) before confirming the replacement key works on every target host.",
+            "Run `ssh -Q key` first; if no PQC key type (e.g., ML-DSA) is supported by the installed OpenSSH, do NOT invent a key type—leave Ed25519 keys intact and report that OpenSSH does not yet support PQC user keys.",
+            "If editing `~/.ssh/config`, verify `ssh -G localhost | grep kexalgorithms` succeeds without parse errors.",
+        ],
+        agent_verify: &[
+            "`ssh -Q key` and `ssh -Q kex` were checked before making changes.",
+            "`ssh -G localhost >/dev/null` exits 0 (valid `~/.ssh/config`).",
+            "Existing SSH connections still authenticate cleanly.",
+        ],
         references: &[
             "OpenSSH 9.9 Release Notes: https://www.openssh.com/txt/release-9.9",
         ],
@@ -107,6 +152,13 @@ pub static PLAYBOOKS: &[Playbook] = &[
         steps: &[
             "1. Shorten certificate validity periods and automate rotation (ACME).",
             "2. For internal PKIs, evaluate OpenSSL 3.5+ or EJBCA/step-ca with ML-DSA-65 / ML-DSA-87.",
+        ],
+        agent_guardrails: &[
+            "Do not replace public-facing TLS certificates with self-signed or unaccepted ML-DSA certs—browsers and clients will reject them until trusted by CAs.",
+            "Verify every client trusting an internal CA supports ML-DSA before switching the CA.",
+        ],
+        agent_verify: &[
+            "Certificate chain still validates with `openssl verify` and all dependent services start cleanly.",
         ],
         references: &[
             "NIST FIPS 204 (ML-DSA): https://csrc.nist.gov/pubs/fips/204/final",
@@ -124,6 +176,16 @@ pub static PLAYBOOKS: &[Playbook] = &[
             "3. Python / JS: use `liboqs-python` / `@noble/post-quantum` and upgrade TLS runtimes.",
             "4. Replace AES-128 with AES-256-GCM and SHA-1/MD5 with SHA-384 or SHA-512.",
         ],
+        agent_guardrails: &[
+            "Check whether each match is a real security primitive or a non-security/test/legacy-protocol use (e.g., cache key or external API contract) before changing it.",
+            "Do not break persisted ciphertexts, signatures, or wire formats—introduce algorithm versioning or dual-read migration if data is already stored.",
+            "Run the project's full test suite before and after your changes.",
+        ],
+        agent_verify: &[
+            "The project compiles cleanly with no new warnings.",
+            "All existing unit and integration tests pass.",
+            "`pqc scan code .` no longer flags the migrated lines.",
+        ],
         references: &[
             "NIST Post-Quantum Cryptography: https://csrc.nist.gov/projects/post-quantum-cryptography",
         ],
@@ -138,6 +200,14 @@ pub static PLAYBOOKS: &[Playbook] = &[
             "2. Node.js: upgrade to Node >= 22 with OpenSSL 3.5+ or add `@noble/post-quantum`.",
             "3. Python: upgrade `cryptography` and OpenSSL runtime.",
         ],
+        agent_guardrails: &[
+            "Check direct vs. transitive dependencies before removing a package so you do not break downstream callers.",
+            "Upgrade one cryptographic dependency at a time and run tests after each change.",
+        ],
+        agent_verify: &[
+            "Lockfile updates cleanly and project builds without errors.",
+            "All tests pass.",
+        ],
         references: &[
             "NIST FIPS 203 (ML-KEM): https://csrc.nist.gov/pubs/fips/203/final",
         ],
@@ -150,6 +220,12 @@ pub static PLAYBOOKS: &[Playbook] = &[
         steps: &[
             "1. Identify the linked crypto library (e.g. `otool -L` on macOS, `ldd` on Linux).",
             "2. Recompile against OpenSSL 3.5+, BoringSSL, or liboqs-enabled builds.",
+        ],
+        agent_guardrails: &[
+            "Do not patch compiled binaries in place; update the build configuration / toolchain and rebuild from source.",
+        ],
+        agent_verify: &[
+            "Rebuilt binary passes its test suite and links against the upgraded crypto library.",
         ],
         references: &[
             "NSA CNSA 2.0: https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation/",
@@ -164,6 +240,15 @@ pub static PLAYBOOKS: &[Playbook] = &[
             "1. wolfSSL: enable `#define WOLFSSL_HAVE_MLKEM` and `#define HAVE_LMS` (or `--enable-mlkem --enable-lms`).",
             "2. Firmware signing (CNSA 2.0): migrate bootloaders (MCUboot) to stateful hash-based signatures (LMS / XMSS) which have tiny verification code and low RAM usage.",
             "3. TLS on MCUs: evaluate ML-KEM-512/768 hybrid key exchange and ensure AES-256-GCM + SHA-384.",
+        ],
+        agent_guardrails: &[
+            "Check target MCU flash and RAM budgets before enabling ML-KEM or ML-DSA—constrained MCUs may require ML-KEM-512 or LMS/XMSS for bootloader verification.",
+            "Never disable signature verification or secure boot while migrating firmware signing.",
+            "Verify the SDK version supports the flag before adding it to `sdkconfig`, `mbedtls_config.h`, or `user_settings.h`.",
+        ],
+        agent_verify: &[
+            "Firmware builds cleanly for the target MCU and fits within flash/RAM limits.",
+            "Bootloader verification and TLS handshake tests pass on target or emulator.",
         ],
         references: &[
             "NSA CNSA 2.0 Firmware Signing (LMS/XMSS): https://media.defense.gov/2022/Sep/07/2003071834/-1/-1/0/CSA_CNSA_2.0_ALGORITHMS_.PDF",
