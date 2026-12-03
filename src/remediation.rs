@@ -86,11 +86,14 @@ pub static PLAYBOOKS: &[Playbook] = &[
     Playbook {
         rule_id: "PQC-HOST-002",
         title: "Local SSH Config or Key Uses Quantum-Vulnerable Cryptography",
-        risk: "Local SSH keys (RSA/ECDSA/Ed25519) and explicit classical KexAlgorithms in ssh_config/sshd_config block PQC negotiation.",
-        summary: "Remove classical-only KexAlgorithms overrides and ensure hybrid PQC KEX is preferred.",
+        risk: "Classical SSH keys (RSA, DSA, ECDSA, Ed25519) can be forged by a future quantum computer. A classical KexAlgorithms override in ssh_config or sshd_config also stops the client and server from agreeing on a hybrid PQC key exchange.",
+        summary: "Keep session key exchange hybrid PQC, and plan to move SSH keys to PQC-capable key types as OpenSSH supports them.",
         steps: &[
-            "1. In ~/.ssh/config or /etc/ssh/sshd_config, add:\n   KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com,curve25519-sha256",
-            "2. Replace any RSA < 3072-bit or DSA keys immediately.",
+            "1. Check which key types your OpenSSH client can generate: `ssh -Q key`. Look for post-quantum signature types (ML-DSA). If none are listed, keep using Ed25519 and recheck after upgrades.",
+            "2. Keep session key exchange hybrid PQC. Only if `ssh -Q kex` lists these names, add to ~/.ssh/config:\n   Host *\n       KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com,curve25519-sha256",
+            "3. Replace DSA keys and RSA keys shorter than 3072 bits now. `ssh-keygen -t ed25519` is a strong, widely supported choice today. Use `ssh-keygen -t rsa -b 4096` only where Ed25519 is not supported.",
+            "4. When a PQC key type is available, generate a replacement with `ssh-keygen -t <pqc-type> -f ~/.ssh/<name>`, install it with `ssh-copy-id -i ~/.ssh/<name>.pub user@host`, then remove the old public key from the server's authorized_keys.",
+            "5. Classical signature keys (Ed25519, ECDSA, RSA) are less urgent than key exchange. A quantum attacker would have to forge a live login, not decrypt recorded traffic. Plan to rotate them once PQC key types are supported.",
         ],
         references: &[
             "OpenSSH 9.9 Release Notes: https://www.openssh.com/txt/release-9.9",

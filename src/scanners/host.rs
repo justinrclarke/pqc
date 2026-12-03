@@ -187,7 +187,7 @@ pub fn scan_ssh_config(path: &Path, findings: &mut Vec<Finding>) {
     }
 }
 
-fn scan_ssh_keys_dir(ssh_dir: &Path, findings: &mut Vec<Finding>) {
+pub fn scan_ssh_keys_dir(ssh_dir: &Path, findings: &mut Vec<Finding>) {
     let Ok(entries) = fs::read_dir(ssh_dir) else {
         return;
     };
@@ -203,10 +203,12 @@ fn scan_ssh_keys_dir(ssh_dir: &Path, findings: &mut Vec<Finding>) {
                         findings.push(Finding {
                             rule_id: "PQC-HOST-002".to_string(),
                             title: format!("SSH public key uses quantum-vulnerable {}", key_type),
-                            severity: if key_type.contains("dss") || key_type.contains("rsa") {
-                                Severity::Medium
+                            // DSA is also classically broken; RSA, ECDSA, and Ed25519 are
+                            // quantum-vulnerable but still acceptable for auth today.
+                            severity: if key_type.contains("dss") {
+                                Severity::High
                             } else {
-                                Severity::Info
+                                Severity::Medium
                             },
                             quantum_status: assessment.status,
                             target_kind: TargetKind::Host,

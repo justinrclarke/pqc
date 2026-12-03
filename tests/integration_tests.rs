@@ -143,3 +143,39 @@ fn test_code_and_embedded_scanners_and_reports() {
     assert!(sarif_out.contains("\"version\": \"2.1.0\""));
     assert!(sarif_out.contains("PQC-EMB-001"));
 }
+
+#[test]
+fn test_ssh_key_vulnerability_has_actionable_severity() {
+    let dir = tempdir().unwrap();
+    fs::write(
+        dir.path().join("id_ed25519.pub"),
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI test@example\n",
+    )
+    .unwrap();
+
+    let mut findings = Vec::new();
+    host::scan_ssh_keys_dir(dir.path(), &mut findings);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].rule_id, "PQC-HOST-002");
+    assert_eq!(findings[0].quantum_status, QuantumStatus::QuantumVulnerable);
+    assert_eq!(findings[0].severity, Severity::Medium);
+}
+
+#[test]
+fn test_terminal_report_includes_fix_steps_for_vulnerable_findings() {
+    let dir = tempdir().unwrap();
+    fs::write(
+        dir.path().join("id_ed25519.pub"),
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI test@example\n",
+    )
+    .unwrap();
+    let mut findings = Vec::new();
+    host::scan_ssh_keys_dir(dir.path(), &mut findings);
+    let report_data = ScanReport::from_findings(findings);
+
+    let text = report::render(&report_data, OutputFormat::Terminal).unwrap();
+    assert!(text.contains("How to fix:"));
+    assert!(text.contains("ssh-keygen"));
+    assert!(text.contains("Next steps"));
+    assert!(text.contains("pqc explain PQC-HOST-002"));
+}
